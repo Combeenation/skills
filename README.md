@@ -15,6 +15,7 @@ npx skills add combeenation/skills
 | [`combeenation`](skills/combeenation/SKILL.md)                             | Entry point: links the project to its configurator, routes to the skills |
 | [`combeenation-hive`](skills/combeenation-hive/SKILL.md)                   | Hive, the rule language of configurators: model, syntax, traps           |
 | [`combeenation-custom-code`](skills/combeenation-custom-code/SKILL.md)     | Custom Code capabilities, SDK, tooling, and approved libraries           |
+| [`combeenation-preview-test`](skills/combeenation-preview-test/SKILL.md)   | Verify a change in the live preview with local code in headless Chrome   |
 | [`apply-coding-guidelines`](skills/apply-coding-guidelines/SKILL.md)       | Audit and fix code against the platform coding guidelines                |
 | [`update-project-description`](skills/update-project-description/SKILL.md) | Keep `.ai/project/` in sync with the code base                           |
 

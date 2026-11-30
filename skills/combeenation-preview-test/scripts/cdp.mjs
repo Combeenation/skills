@@ -1,16 +1,19 @@
 // Minimal Chrome DevTools Protocol driver (Node 22+, no dependencies).
 //
-// Usage: node cdp.mjs <cmd> [args]   (port via env CDP_PORT, default 9333)
+// Usage: node cdp.mjs <cmd> [args]   (page commands need env CDP_PORT, printed by `launch`)
+//   devcheck [--dev=<url>] [--entry=/src/index.ts]
+//                                  project type and local-code URL parameter from ./package.json, dev server status
 //   launch [--port=N] [--dir=<path>] [--chrome=<path>] [--no-gpu]
 //                                  start headless Chrome (fresh profile, real GPU via ANGLE, local network checks off
 //                                  for local dev servers) on a free port, record its process ids, print port and GPU
 //   stop [--dir=<path>] [--keep-profile]
 //                                  close the Chrome that `launch` started on CDP_PORT, end its remaining processes,
 //                                  remove the profile; refuses for any Chrome it did not start
-//   goto <url> [waitMs]            navigate, wait, print console output and all errors caught by the error hook
-//   reload [waitMs]                reload ignoring cache, print console output and all errors caught by the error hook
+//   goto <url> [waitMs]            navigate, wait, print console output and all errors caught by the error hook,
+//                                  check that local code is active, throttle rendering (not with --three/--nothrottle)
+//   reload [waitMs]                like goto, reloads ignoring cache
 //   errors [fromIndex]             print the errors caught by the error hook (default: since the last errors block)
-//   eval <js|file.js> [waitMs]     evaluate (promises awaited), print JSON result + console
+//   eval <js|file.js> [waitMs]     evaluate (promises awaited), print JSON result + console output of this call
 //   cmp <name...> [--full] [--max=N] [--dev=<url>]  read component values (Editor v1 via PlanCmpsAsync, v2 via
 //                                  cfgr-defs from the dev server); values longer than --max chars (default 1500)
 //                                  are cut unless --full
@@ -30,8 +33,8 @@
 //   thaw                           release held callbacks; eval, shot, click, type and key thaw automatically
 //   sdwait [timeoutMs] [quietMs]   wait until a ShapeDiver model has settled (needs goto/reload --three)
 //
-// `shot` lifts a throttle for the capture and restores it afterwards. `goto` and `reload` drop throttle and freeze
-// (new document).
+// `shot` lifts a throttle for the capture and restores it afterwards. `goto` and `reload` load a new document, which
+// drops throttle and freeze; they set the default throttle again unless --three or --nothrottle is passed.
 //
 // `goto` and `reload` take `--three`: installs a hook before any page script runs that collects three.js scenes and
 // renderers (via three's own __THREE_DEVTOOLS__ event target) and ShapeDiver requests into window.__cbnSd. It works
@@ -55,7 +58,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.CDP_PORT ?? 9333);
@@ -68,6 +71,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 if (cmd === 'launch') process.exit(await launchChrome());
 if (cmd === 'stop') process.exit(await stopChrome());
+if (cmd === 'devcheck') process.exit(await devCheck());
+
+// No default port for page commands: a wrong port silently drives another session's tab
+if (!process.env.CDP_PORT) {
+  console.error('CDP_PORT is not set, use the port printed by `launch`');
+  process.exit(1);
+}
 
 if (cmd === 'newtab') {
   const list = await (await fetch(`${BASE}/json`)).json();
@@ -355,6 +365,25 @@ const cutValue = (value, max) => {
   return { cut: true, length: s.length, ...shape, head: s.slice(0, max) };
 };
 
+// Must run right after the load: a later `cmp` imports from the dev server and would count as a false positive.
+// Editor v2 loads local code as ES modules (no <script> tag), so resource entries are checked, not document.scripts.
+const LOCAL_CODE_JS = `(() => {
+  const local = performance.getEntriesByType('resource').map(e => e.name)
+    .filter(n => /^https?:\\/\\/(localhost|127\\.0\\.0\\.1)[:/]/.test(n));
+  return { param: /[?&](local-dev|localcts|localcjs)=true/.test(location.href), count: local.length, sample: local.slice(0, 3) };
+})()`;
+const printLocalCode = async () => {
+  const r = await evalValue(LOCAL_CODE_JS, 5000);
+  if (!r) console.log('--- local code: UNKNOWN (page did not answer, renderer hung? run monitor)');
+  else if (!r.param) console.log('--- local code: no local parameter in the URL, the published code runs');
+  else if (r.count) console.log(`--- local code: ACTIVE (${r.count} localhost resources, e.g. ${r.sample[0]})`);
+  else {
+    console.log('--- local code: NOT ACTIVE (0 localhost resources): the published code runs, results are meaningless.');
+    console.log('    Check the URL parameter (devcheck), the draft and the dev server before going on.');
+    process.exitCode = 1;
+  }
+};
+
 const realClick = async (x, y) => {
   const base = { x, y, button: 'left', clickCount: 1 };
   await send('Input.dispatchMouseEvent', { ...base, type: 'mouseMoved' });
@@ -399,16 +428,17 @@ try {
     const timeoutMs = Number(arg ?? 30000);
     const result = await evalValue(SD_WAIT_JS(timeoutMs, Number(a2 ?? 1500), 5000), timeoutMs + 5000);
     console.log(JSON.stringify(result));
-  } else if (cmd === 'goto') {
-    await send('Page.navigate', { url: arg });
-    await sleep(Number(a2 ?? 15000));
+  } else if (cmd === 'goto' || cmd === 'reload') {
+    if (cmd === 'goto') await send('Page.navigate', { url: arg });
+    else await send('Page.reload', { ignoreCache: true });
+    await sleep(Number((cmd === 'goto' ? a2 : arg) ?? 15000));
     console.log(consoleLines().slice(-60).join('\n'));
     await printErrors(0);
-  } else if (cmd === 'reload') {
-    await send('Page.reload', { ignoreCache: true });
-    await sleep(Number(arg ?? 15000));
-    console.log(consoleLines().slice(-60).join('\n'));
-    await printErrors(0);
+    await printLocalCode();
+    if (!flags.includes('--three') && !flags.includes('--nothrottle')) {
+      const state = await rafCtl('w.__cbnRafMs = 500;');
+      console.log(`--- throttle ${JSON.stringify(state)} (unthrottle to lift)`);
+    }
   } else if (cmd === 'errors') {
     await printErrors(arg === undefined ? undefined : Number(arg));
   } else if (cmd === 'cmp') {
@@ -434,10 +464,12 @@ try {
     }
   } else if (cmd === 'eval') {
     const expression = existsSync(arg) ? readFileSync(arg, 'utf8') : arg;
+    // Runtime.enable replays the console history of the whole document; print only what this call produced
+    const mark = events.length;
     const { result } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, 60000);
     await sleep(Number(a2 ?? 0));
     console.log(JSON.stringify(result.result?.value ?? result.exceptionDetails ?? result, null, 1));
-    const lines = consoleLines();
+    const lines = events.slice(mark).map(formatEvent).filter(Boolean);
     if (lines.length) console.log('--- console\n' + lines.join('\n'));
   } else if (cmd === 'shot') {
     if (a2) {
@@ -792,4 +824,38 @@ function _removeProfile(profile) {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// devcheck
+
+/** Project type from the Combeenation package (never from build tool or URL shape) and dev server status. */
+async function devCheck() {
+  const pkgPath = resolve('package.json');
+  if (!existsSync(pkgPath)) {
+    console.error(`no package.json in ${process.cwd()}, run devcheck from the project root`);
+    return 1;
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const types = [
+    ['@combeenation/custom-code-sdk', 'Editor v2 Custom Code', 'local-dev=true'],
+    ['@combeenation/custom-code-utils', 'Editor v1 Custom Code', 'localcts=true'],
+    ['@combeenation/custom-js-utils', 'Editor v1 CustomJS', 'localcjs=true'],
+  ];
+  const type = types.find(([p]) => deps[p]);
+  const devServer = flagValue('dev') ?? process.env.CDP_DEVSERVER ?? 'http://localhost:5173';
+  const entry = flagValue('entry') ?? '/src/index.ts';
+  let status = 0;
+  try {
+    status = (await fetch(devServer + entry, { signal: AbortSignal.timeout(5000) })).status;
+  } catch {}
+  const projectType = type ? `${type[1]} (${type[0]})` : 'unknown, no Combeenation package in package.json';
+  console.log(
+    JSON.stringify({ projectType, urlParam: type ? `?${type[2]}` : undefined, devServer: { url: devServer + entry, status } }, null, 1)
+  );
+  if (status === 200) console.log('dev server: up');
+  else if (status) console.log(`dev server: something listens (HTTP ${status}), check --entry if no local code loads`);
+  else console.log('dev server: DOWN, start the dev script in the background and run devcheck again');
+  return status ? 0 : 1;
 }

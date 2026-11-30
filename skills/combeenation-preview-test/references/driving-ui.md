@@ -37,9 +37,8 @@ This applies to every click outside the 3D canvas, including coordinates compute
 
 Babylon renders continuously (about 60 fps) even when nothing changes.
 
-- After the local-code check, run `throttle` (one frame per 500 ms by default). Server round trips and component reads are unaffected, and `shot` lifts the throttle for the capture. Other `requestAnimationFrame` code (transitions, ExtJS layouts) also slows down: if a click seems to have no effect, raise `waitMs` or `unthrottle` for that step.
+- `goto` and `reload` set `throttle` (one frame per 500 ms) automatically, except with `--three` or `--nothrottle`. Server round trips and component reads are unaffected, and `shot` lifts the throttle for the capture. Other `requestAnimationFrame` code (transitions, ExtJS layouts) also slows down: if a click seems to have no effect, raise `waitMs` or `unthrottle` for that step.
 - During longer pauses between steps, run `freeze`. It holds all rAF callbacks while timers and the SignalR connection keep running. The next `eval`, `shot`, `click`, `type` or `key` thaws automatically; `thaw` does it explicitly. A throttle survives freeze and thaw.
-- `goto` and `reload` load a new document; run `throttle` again afterwards.
 - Do not use the DevTools command `Page.setWebLifecycleState` with `frozen`: the tab stays hidden, rAF never resumes, and only a new tab recovers, losing the configurator state.
 
 ## ShapeDiver viewer (three.js)

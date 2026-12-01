@@ -11,6 +11,7 @@ Combeenation is a SaaS platform for building CPQ configurators. A configurator's
 
 - **Hive**: rules, components, queries. Use `combeenation-hive` before reading or writing any Hive.
 - **Custom Code**: TypeScript in the project, the SDK, generated typings, the 3D viewer, build tooling, approved libraries. Use `combeenation-custom-code` before any platform-dependent change.
+- **Testing in the preview**: checking a change in the running configurator with the local code. Use `combeenation-preview-test`.
 - **Coding rules** for the project's code: `apply-coding-guidelines`.
 - **Project specifics** (product, stack, conventions) are in `.ai/project/`, maintained with `update-project-description`.
 

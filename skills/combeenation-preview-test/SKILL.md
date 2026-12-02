@@ -51,7 +51,7 @@ With `--strictPort` inside `concurrently`, Vite fails silently on a taken port w
 node <driver> launch --dir=<temp-dir>
 ```
 
-`launch` finds Chrome (Windows, macOS, Linux), picks a free port from 9333 upwards, starts Chrome with a fresh profile in `<temp-dir>` and the required flags, records the browser process id and prints the port and the GPU. Use the printed port as `CDP_PORT` for every further call. If your agent runs shell commands in a sandbox, `launch` and all later calls must run outside it, otherwise screenshot writes and network access fail.
+`launch` finds Chrome (Windows, macOS, Linux), picks a free port from 9333 upwards, starts Chrome with a fresh profile in `<temp-dir>` and the required flags, records the browser process id and prints the port and the GPU. It does not switch off any Chrome security feature: page commands grant the preview page access to the local dev server only for their own run (see [references/chrome-setup.md](references/chrome-setup.md)). Use the printed port as `CDP_PORT` for every further call. If your agent runs shell commands in a sandbox, `launch` and all later calls must run outside it, otherwise screenshot writes and network access fail.
 
 The GPU line should name a graphics card. `SwiftShader`, `Basic Render Driver` or `llvmpipe` means software rendering (common in VMs and remote sessions): tests still work but slowly, so keep the render loop throttled. Flags, options and what to do when `launch` fails are in [references/chrome-setup.md](references/chrome-setup.md).
 

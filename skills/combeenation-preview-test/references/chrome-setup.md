@@ -16,9 +16,14 @@ node <driver> launch [--dir=<path>] [--port=N] [--chrome=<path>] [--no-gpu]
 ## Flags set by `launch`
 
 - `--headless=new`, a fresh `--user-data-dir` per port, `--remote-debugging-port`.
-- `--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights`: Chrome blocks requests from the public portal page to `localhost`. Normal Chrome shows a permission prompt, headless Chrome cannot answer it and the renderer hangs completely (no `eval` answer, no console output). The tell is that the same URL without the local parameter works.
 - GPU: `--enable-gpu-rasterization --ignore-gpu-blocklist` plus the ANGLE backend of the operating system (`d3d11` on Windows, `metal` on macOS, the default on Linux). Without GPU, WebGL renders in software and keeps the CPU busy.
 - `--window-size=1280,800 --force-device-scale-factor=1`: keeps rendering cost moderate. Configurator layouts often switch to a tablet or mobile variant below 1024 or 1200 px, so a smaller window would test the wrong UI. Use `shot <file> <w> <h>` for a larger capture.
+
+## Local network access
+
+Chrome asks for permission before a public page (the portal preview) may send requests to `localhost` (the dev server). Headless Chrome cannot answer the prompt, so the module requests stall: only the entry file loads, the app never starts or the renderer hangs. No Chrome security feature is switched off for this. Instead every page command grants the local network permissions (`local-network-access`, `local-network`, `loopback-network`) through the DevTools protocol, only to the origin of the page it drives (`goto` and `monitor`: the target URL). Chrome drops the grant when the command ends, so between two commands the page cannot reach `localhost`.
+
+If Chrome accepts none of the permission names, the page command prints `--- local network access: not granted for <origin>`. Older Chrome versions without these checks still work; if the local code does not load, update Chrome.
 
 ## `stop`
 

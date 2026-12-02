@@ -4,8 +4,8 @@
 //   devcheck [--dev=<url>] [--entry=/src/index.ts]
 //                                  project type and local-code URL parameter from ./package.json, dev server status
 //   launch [--port=N] [--dir=<path>] [--chrome=<path>] [--no-gpu]
-//                                  start headless Chrome (fresh profile, real GPU via ANGLE, local network checks off
-//                                  for local dev servers) on a free port, record its process ids, print port and GPU
+//                                  start headless Chrome (fresh profile, real GPU via ANGLE) on a free port, record
+//                                  its process ids, print port and GPU
 //   stop [--dir=<path>] [--keep-profile]
 //                                  close the Chrome that `launch` started on CDP_PORT, end its remaining processes,
 //                                  remove the profile; refuses for any Chrome it did not start
@@ -54,6 +54,9 @@
 // chrome-profile-<port> there plus a state file chrome-profile-<port>.cdp.json with the browser process id. `stop`
 // acts only on a port that has such a state file and whose browser process id matches it, so it never touches a
 // Chrome of another session or the user's own browser. Processes are never selected by name, path or command line.
+//
+// Every page command grants Local Network Access to the origin of the current page (`goto` and `monitor`: of the
+// target URL) for the lifetime of its DevTools connection, so the public preview page may load from the dev server.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -128,6 +131,27 @@ const send = (method, params = {}, timeout = 15000) =>
     ws.send(JSON.stringify({ id: i, method, params }));
     setTimeout(() => reject(new Error(`timeout ${method} (renderer hung?)`)), timeout);
   });
+
+// Local Network Access: Chrome asks before a public page may reach localhost (the dev server). Headless Chrome cannot
+// answer the prompt and the module requests stall, so the permission is granted to the page's own origin only. Chrome
+// drops the grant when this DevTools connection closes, so every call grants it again.
+// Names: older Chrome versions know only 'local-network-access', newer ones split it into the other two.
+const LNA_PERMISSIONS = ['local-network-access', 'local-network', 'loopback-network'];
+const grantLocalNetwork = async url => {
+  const origin = URL.canParse(url) ? new URL(url).origin : '';
+  if (!/^https?:/.test(origin)) return;
+  const results = await Promise.all(
+    LNA_PERMISSIONS.map(name =>
+      send('Browser.setPermission', { permission: { name }, setting: 'granted', origin }, 5000).catch(e => ({
+        error: { message: e.message },
+      }))
+    )
+  );
+  if (results.every(r => r.error)) {
+    console.error(`--- local network access: not granted for ${origin} (${results[0].error.message})`);
+  }
+};
+await grantLocalNetwork(page.url);
 
 function formatEvent(e) {
   if (e.method === 'Runtime.exceptionThrown') {
@@ -429,8 +453,10 @@ try {
     const result = await evalValue(SD_WAIT_JS(timeoutMs, Number(a2 ?? 1500), 5000), timeoutMs + 5000);
     console.log(JSON.stringify(result));
   } else if (cmd === 'goto' || cmd === 'reload') {
-    if (cmd === 'goto') await send('Page.navigate', { url: arg });
-    else await send('Page.reload', { ignoreCache: true });
+    if (cmd === 'goto') {
+      await grantLocalNetwork(arg);
+      await send('Page.navigate', { url: arg });
+    } else await send('Page.reload', { ignoreCache: true });
     await sleep(Number((cmd === 'goto' ? a2 : arg) ?? 15000));
     console.log(consoleLines().slice(-60).join('\n'));
     await printErrors(0);
@@ -517,6 +543,7 @@ try {
     console.log('key', arg);
     await printErrors();
   } else if (cmd === 'monitor') {
+    await grantLocalNetwork(arg);
     await send('Page.navigate', { url: arg });
     const pings = new Map();
     const timer = setInterval(() => {
@@ -737,9 +764,6 @@ function _chromeArgs(port, profile) {
     '--window-size=1280,800',
     '--force-device-scale-factor=1',
     ...gpu,
-    // Without these, Chrome asks for permission before the public portal page may reach localhost; headless Chrome
-    // cannot answer and the renderer hangs
-    '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights',
     'about:blank',
   ];
 }

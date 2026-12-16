@@ -135,21 +135,23 @@ const send = (method, params = {}, timeout = 15000) =>
 // Local Network Access: Chrome asks before a public page may reach localhost (the dev server). Headless Chrome cannot
 // answer the prompt and the module requests stall, so the permission is granted to the page's own origin only. Chrome
 // drops the grant when this DevTools connection closes, so every call grants it again.
-// Names: older Chrome versions know only 'local-network-access', newer ones split it into the other two.
-const LNA_PERMISSIONS = ['local-network-access', 'local-network', 'loopback-network'];
+// Granted only if the URL has the local-code parameter.
+// Names: 'loopback-network' covers this machine only. Older Chrome versions know just 'local-network-access'.
+const LNA_PERMISSIONS = ['loopback-network', 'local-network-access'];
+const LOCAL_PARAM = /[?&](local-dev|localcts|localcjs)=true/;
 const grantLocalNetwork = async url => {
   const origin = URL.canParse(url) ? new URL(url).origin : '';
   if (!/^https?:/.test(origin)) return;
-  const results = await Promise.all(
-    LNA_PERMISSIONS.map(name =>
-      send('Browser.setPermission', { permission: { name }, setting: 'granted', origin }, 5000).catch(e => ({
-        error: { message: e.message },
-      }))
-    )
-  );
-  if (results.every(r => r.error)) {
-    console.error(`--- local network access: not granted for ${origin} (${results[0].error.message})`);
+  if (!LOCAL_PARAM.test(url)) return;
+  let message;
+  for (const name of LNA_PERMISSIONS) {
+    const result = await send('Browser.setPermission', { permission: { name }, setting: 'granted', origin }, 5000).catch(
+      e => ({ error: { message: e.message } })
+    );
+    if (!result.error) return;
+    message ??= result.error.message;
   }
+  console.error(`--- local network access: not granted for ${origin} (${message})`);
 };
 await grantLocalNetwork(page.url);
 
@@ -355,7 +357,8 @@ const CLICKCTRL_FIND_JS = (selector, text, nth) => `(async () => {
   return { x, y, hit: desc(hit), label: labelOf(el).slice(0, 150), matches: matches.length };
 })()`;
 
-// Editor v1: PlanCmpsAsync controller. Editor v2: ValueComponents from cfgr-defs served by the dev server.
+// Editor v1: PlanCmpsAsync controller. Editor v2: ValueComponents from cfgr-defs served by the dev server. That needs the
+// local code: on the published state the import would start a second SDK client, which the platform rejects.
 const CMP_JS = (names, devServer) => `(async () => {
   const names = ${JSON.stringify(names)};
   const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -365,7 +368,14 @@ const CMP_JS = (names, devServer) => `(async () => {
     get = n => new Promise(res => c.getParsedValue(n, res));
     source = 'v1 PlanCmpsAsync';
   } else {
-    const d = await import(${JSON.stringify(devServer)} + '/src/typings/cfgr-defs.generated.ts');
+    if (!${LOCAL_PARAM}.test(location.href))
+      return JSON.stringify({ error: 'in Editor v2 cmp works only with local code (?local-dev=true), compare the published state through the UI' });
+    let d;
+    try {
+      d = await import(${JSON.stringify(devServer)} + '/src/typings/cfgr-defs.generated.ts');
+    } catch (e) {
+      return JSON.stringify({ error: 'import of cfgr-defs from the dev server failed: ' + e });
+    }
     get = async n => {
       if (!d[n]?.getValue) throw new Error('not a ValueComponent export of cfgr-defs');
       return d[n].getValue();
@@ -394,7 +404,7 @@ const cutValue = (value, max) => {
 const LOCAL_CODE_JS = `(() => {
   const local = performance.getEntriesByType('resource').map(e => e.name)
     .filter(n => /^https?:\\/\\/(localhost|127\\.0\\.0\\.1)[:/]/.test(n));
-  return { param: /[?&](local-dev|localcts|localcjs)=true/.test(location.href), count: local.length, sample: local.slice(0, 3) };
+  return { param: ${LOCAL_PARAM}.test(location.href), count: local.length, sample: local.slice(0, 3) };
 })()`;
 const printLocalCode = async () => {
   const r = await evalValue(LOCAL_CODE_JS, 5000);
@@ -473,9 +483,13 @@ try {
     const devServer = flagValue('dev') ?? process.env.CDP_DEVSERVER ?? 'http://localhost:5173';
     const raw = await evalValue(CMP_JS(names, devServer), 60000);
     const parsed = JSON.parse(raw ?? '{}');
+    if (parsed.error) {
+      console.error(`cmp failed: ${parsed.error}`);
+      process.exitCode = 1;
+    }
     const max = flags.includes('--full') ? Infinity : Number(flagValue('max') ?? 1500);
     for (const n of Object.keys(parsed.values ?? {})) parsed.values[n] = cutValue(parsed.values[n], max);
-    console.log(JSON.stringify(parsed, null, 1));
+    if (!parsed.error) console.log(JSON.stringify(parsed, null, 1));
   } else if (cmd === 'clickctrl') {
     if (!arg || a2 === undefined) throw new Error('usage: clickctrl <selector> <text> [waitMs] [--nth=i]');
     const found = await evalValue(CLICKCTRL_FIND_JS(arg, a2, flagValue('nth')), 10000);

@@ -223,9 +223,11 @@ transformations:
 3. Collect `.glb` URLs from `performance.getEntriesByType('resource')`. The path segment after `cdn-asset-outputs/`
    identifies the model and stays the same across loads, the session id in `/api/v2/session/<id>/output` changes. The
    last URL per model is the current output.
-4. `fetch` the URL (signed, works from the page) and parse it: glTF 2.0 binary, JSON chunk length at byte 12, JSON from
-   byte 20, BIN chunk data 8 bytes after the JSON, positions as Float32 via accessor > bufferView offsets. Outputs written
-   by `ShapeDiverGltfV1Writer` are glTF 1 (`meshes` is an object, not an array), skip or handle them separately.
+4. The URLs are signed: use them only inside the page script and never print or store them, return just the model
+   segment and the measured values. `fetch` the URL in the page and parse it: glTF 2.0 binary, JSON chunk length at byte
+   12, JSON from byte 20, BIN chunk data 8 bytes after the JSON, positions as Float32 via accessor > bufferView offsets.
+   Outputs written by `ShapeDiverGltfV1Writer` are glTF 1 (`meshes` is an object, not an array), skip or handle them
+   separately.
 5. ShapeDiver models are Z up (root node `TransformZUpToYUp`). Transformations the custom code adds on the viewer side
    (translations of an output) are not in the GLB, take them from the project code.
 

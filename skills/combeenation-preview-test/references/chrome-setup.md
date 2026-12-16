@@ -21,9 +21,9 @@ node <driver> launch [--dir=<path>] [--port=N] [--chrome=<path>] [--no-gpu]
 
 ## Local network access
 
-Chrome asks for permission before a public page (the portal preview) may send requests to `localhost` (the dev server). Headless Chrome cannot answer the prompt, so the module requests stall: only the entry file loads, the app never starts or the renderer hangs. No Chrome security feature is switched off for this. Instead every page command grants the local network permissions (`local-network-access`, `local-network`, `loopback-network`) through the DevTools protocol, only to the origin of the page it drives (`goto` and `monitor`: the target URL). Chrome drops the grant when the command ends, so between two commands the page cannot reach `localhost`.
+Chrome asks for permission before a public page (the portal preview) may send requests to `localhost` (the dev server). Headless Chrome cannot answer the prompt, so the module requests stall: only the entry file loads, the app never starts or the renderer hangs. No Chrome security feature is switched off for this. Instead a page command grants the permission `loopback-network` (this machine only, not the local network) through the DevTools protocol, only to the origin of the page it drives (`goto` and `monitor`: the target URL), and only if the URL has the local-code parameter. Chrome versions that do not know `loopback-network` get the older `local-network-access` instead. Chrome drops the grant when the command ends, so between two commands the page cannot reach `localhost`.
 
-If Chrome accepts none of the permission names, the page command prints `--- local network access: not granted for <origin>`. Older Chrome versions without these checks still work; if the local code does not load, update Chrome.
+If Chrome accepts neither permission name, the page command prints `--- local network access: not granted for <origin>`. Older Chrome versions without these checks still work; if the local code does not load, update Chrome.
 
 ## `stop`
 
